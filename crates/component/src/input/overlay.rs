@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use gpui::{AnyElement, App, Entity, EntityId, Global, IntoElement, WeakEntity, Window};
+use gpui::{AnyElement, App, Entity, EntityId, Global, IntoElement, Subscription, Window};
 use ropey::Rope;
 
 use super::{
@@ -12,7 +12,15 @@ use super::{
 use gpui_base::input::CompletionHighlighter;
 
 struct InputOverlayRegistry<M: OverlayMode> {
-    hosts: HashMap<EntityId, (WeakEntity<InputBaseState<M>>, InputOverlayHost<M>)>,
+    hosts: HashMap<EntityId, InputOverlayHost<M>>,
+}
+
+impl<M: OverlayMode> InputOverlayRegistry<M> {
+    fn remove(id: EntityId, cx: &mut App) {
+        if cx.has_global::<Self>() {
+            cx.global_mut::<Self>().hosts.remove(&id);
+        }
+    }
 }
 
 impl<M: OverlayMode> Default for InputOverlayRegistry<M> {
@@ -26,6 +34,7 @@ impl<M: OverlayMode> Default for InputOverlayRegistry<M> {
 impl<M: OverlayMode> Global for InputOverlayRegistry<M> {}
 
 struct InputOverlayHost<M: OverlayMode> {
+    _subscriptions: [Subscription; 2],
     search: Entity<SearchPanel<M>>,
     search_signature: SearchSignature,
     /// The language-feature popovers. Only a code editor has them.
@@ -149,7 +158,7 @@ impl OverlayMode for crate::input::EditorMode {
                 let menus = cx
                     .try_global::<InputOverlayRegistry<Self>>()
                     .and_then(|registry| registry.hosts.get(&id))
-                    .and_then(|(_, host)| host.lsp.as_ref())
+                    .and_then(|host| host.lsp.as_ref())
                     .map(|lsp| (lsp.completion.clone(), lsp.code_actions.clone()));
                 let Some((completion, code_actions)) = menus else {
                     return false;
@@ -312,8 +321,23 @@ impl InputOverlays {
 }
 
 impl<M: OverlayMode> InputOverlayHost<M> {
+    fn is_needed(state: &InputBaseState<M>, cx: &App) -> bool {
+        state.search_session().open
+            || M::lsp_snapshot(state, cx).is_some_and(|lsp| lsp.has_overlay())
+    }
+
     fn new(state: Entity<InputBaseState<M>>, window: &mut Window, cx: &mut App) -> Self {
+        let id = state.entity_id();
+        let dismissed = cx.observe(&state, move |state, cx| {
+            if !Self::is_needed(state.read(cx), cx) {
+                InputOverlayRegistry::<M>::remove(id, cx);
+            }
+        });
+        let released = cx.observe_release(&state, move |_, cx| {
+            InputOverlayRegistry::<M>::remove(id, cx);
+        });
         Self {
+            _subscriptions: [dismissed, released],
             search: SearchPanel::new(state.clone(), window, cx),
             search_signature: SearchSignature::default(),
             lsp: M::build_lsp(&state, window, cx),
@@ -417,37 +441,21 @@ pub(super) fn render_overlays<M: OverlayMode>(
     cx: &mut App,
 ) -> InputOverlays {
     M::install_action_handler(state, cx);
-    let has_overlay = {
-        let state = state.read(cx);
-        state.search_session().open
-            || M::lsp_snapshot(state, cx).is_some_and(|lsp| lsp.has_overlay())
-    };
-    if !has_overlay {
-        if cx.has_global::<InputOverlayRegistry<M>>() {
-            let registry = cx.global_mut::<InputOverlayRegistry<M>>();
-            registry.hosts.remove(&state.entity_id());
-            registry
-                .hosts
-                .retain(|_, (owner, _)| owner.upgrade().is_some());
-        }
+    let id = state.entity_id();
+    if !InputOverlayHost::<M>::is_needed(state.read(cx), cx) {
+        InputOverlayRegistry::<M>::remove(id, cx);
         return InputOverlays::default();
     }
 
-    if !cx.has_global::<InputOverlayRegistry<M>>() {
-        cx.set_global(InputOverlayRegistry::<M>::default());
-    }
-
-    let id = state.entity_id();
     let mut host = cx
-        .global_mut::<InputOverlayRegistry<M>>()
+        .default_global::<InputOverlayRegistry<M>>()
         .hosts
         .remove(&id)
-        .map(|(_, host)| host)
         .unwrap_or_else(|| InputOverlayHost::new(state.clone(), window, cx));
     let overlays = host.sync(state, window, cx);
     cx.global_mut::<InputOverlayRegistry<M>>()
         .hosts
-        .insert(id, (state.downgrade(), host));
+        .insert(id, host);
     overlays
 }
 
@@ -461,7 +469,7 @@ pub(super) fn replace_panel<M: OverlayMode>(
         return None;
     }
     let registry = cx.try_global::<InputOverlayRegistry<M>>()?;
-    let (_, host) = registry.hosts.get(&state.entity_id())?;
+    let host = registry.hosts.get(&state.entity_id())?;
     Some(host.search.clone())
 }
 
@@ -684,8 +692,7 @@ mod tests {
 
         window.update(show);
         assert!(window.update(registered));
-        drop(editor);
-        window.run_until_parked();
+        window.update(|_, _| drop(editor));
         assert!(!window.update(registered));
     }
 
@@ -865,7 +872,6 @@ mod tests {
                 .hosts
                 .get(&state.entity_id())
                 .expect("open search registers an overlay host")
-                .1
                 .search
                 .clone()
         });
@@ -1012,7 +1018,7 @@ mod tests {
                 let panel = cx
                     .try_global::<InputOverlayRegistry<crate::input::EditorMode>>()
                     .and_then(|registry| registry.hosts.get(&state.entity_id()))
-                    .map(|(_, host)| host.search.clone());
+                    .map(|host| host.search.clone());
                 if let Some(panel) = panel {
                     let field = panel.read(cx).replace_input().clone();
                     field.update(cx, |field, cx| field.set_value("baz", window, cx));
