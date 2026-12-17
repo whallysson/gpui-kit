@@ -642,6 +642,23 @@ mod tests {
     }
 
     #[gpui::test]
+    fn dropping_the_editor_overlay_host_releases_its_menus(cx: &mut gpui::TestAppContext) {
+        cx.update(crate::init);
+        let window = cx.add_empty_window();
+        let editor =
+            window.update(|window, cx| cx.new(|cx| crate::input::EditorState::new(window, cx)));
+        let (completion, code_actions) = window.update(|window, cx| {
+            let host = InputOverlayHost::new(editor.clone(), window, cx);
+            let menus = host.lsp.as_ref().unwrap();
+            (menus.completion.downgrade(), menus.code_actions.downgrade())
+        });
+
+        cx.run_until_parked();
+        assert!(completion.upgrade().is_none());
+        assert!(code_actions.upgrade().is_none());
+    }
+
+    #[gpui::test]
     fn facade_materializes_all_base_overlay_sessions(cx: &mut gpui::TestAppContext) {
         cx.update(crate::init);
         let (probe, cx) = cx.add_window_view(|window, cx| OverlayProbe {
