@@ -62,7 +62,7 @@ use crate::{
 
 struct ContextMenuDelegate {
     query: SharedString,
-    menu: Entity<CompletionMenu>,
+    menu: WeakEntity<CompletionMenu>,
     items: Vec<Rc<CompletionItem>>,
     selected_ix: usize,
     highlight: Rc<CompletionHighlighter>,
@@ -211,8 +211,8 @@ impl ListDelegate for ContextMenuDelegate {
             return;
         };
 
-        self.menu.update(cx, |this, cx| {
-            this.select_item(&item, window, cx);
+        let _ = self.menu.update(cx, |this, cx| {
+            this.select_item(item, window, cx);
         });
     }
 }
@@ -240,10 +240,9 @@ impl CompletionMenu {
         cx: &mut App,
     ) -> Entity<Self> {
         cx.new(|cx| {
-            let view = cx.entity();
             let menu = ContextMenuDelegate {
                 query: SharedString::default(),
-                menu: view,
+                menu: cx.weak_entity(),
                 items: vec![],
                 selected_ix: 0,
                 highlight: Rc::new(gpui_base::input::highlight_prefix),
