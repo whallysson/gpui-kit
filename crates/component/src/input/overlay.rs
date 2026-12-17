@@ -659,6 +659,37 @@ mod tests {
     }
 
     #[gpui::test]
+    fn editor_overlays_unregister_without_another_render(cx: &mut gpui::TestAppContext) {
+        cx.update(crate::init);
+        let window = cx.add_empty_window();
+        let editor =
+            window.update(|window, cx| cx.new(|cx| crate::input::EditorState::new(window, cx)));
+        let id = editor.entity_id();
+        let registered = move |_: &mut Window, cx: &mut App| {
+            cx.global::<InputOverlayRegistry<crate::input::EditorMode>>()
+                .hosts
+                .contains_key(&id)
+        };
+        let show = |window: &mut Window, cx: &mut App| {
+            editor.update(cx, |state, cx| {
+                state.present_completion_items(0, "", vec![CompletionItem::default()], cx);
+            });
+            assert_eq!(render_overlays(&editor, window, cx).len(), 1);
+        };
+
+        window.update(show);
+        assert!(window.update(registered));
+        window.update(|_, cx| editor.update(cx, |state, cx| state.dismiss_completion_overlay(cx)));
+        assert!(!window.update(registered));
+
+        window.update(show);
+        assert!(window.update(registered));
+        drop(editor);
+        window.run_until_parked();
+        assert!(!window.update(registered));
+    }
+
+    #[gpui::test]
     fn facade_materializes_all_base_overlay_sessions(cx: &mut gpui::TestAppContext) {
         cx.update(crate::init);
         let (probe, cx) = cx.add_window_view(|window, cx| OverlayProbe {
