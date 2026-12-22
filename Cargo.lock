@@ -9832,6 +9832,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "split_editor"
+version = "1.1.0"
+dependencies = [
+ "gpui-kit",
+]
+
+[[package]]
 name = "sponge-cursor"
 version = "0.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"

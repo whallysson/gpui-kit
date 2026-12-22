@@ -1,0 +1,20 @@
+[package]
+name = "split_editor"
+description = "Two editable panes over one document, with one undo history kept by the parent view."
+version = "1.1.0"
+publish = false
+edition.workspace = true
+
+[dependencies]
+gpui-kit.workspace = true
+
+[dev-dependencies]
+gpui-kit = { workspace = true, features = ["test-support"] }
+
+[lints]
+workspace = true
+
+[features]
+gpui-fast = ["gpui-kit/gpui-fast"]
+# Needs the proposed `max_undos` builder.
+max-undos = []
